@@ -1,0 +1,73 @@
+
+name: Deploy CloudPulse to Elastic Beanstalk
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+  EB_APPLICATION: cloudpulse
+  EB_ENVIRONMENT: cloudpulse-env
+
+jobs:
+  deploy:
+    name: Deploy to AWS
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Package application
+        run: |
+          zip -r cloudpulse.zip . \
+            -x ".git/*" \
+               ".github/*" \
+               "terraform/*" \
+               "node_modules/*" \
+               ".env" \
+               ".env.*" \
+               "cloudpulse.zip"
+
+      - name: Upload application bundle
+        run: |
+          BUCKET=$(aws elasticbeanstalk create-storage-location \
+            --region "$AWS_REGION" \
+            --query S3Bucket \
+            --output text)
+
+          KEY="cloudpulse/${GITHUB_SHA}.zip"
+
+          aws s3 cp cloudpulse.zip "s3://${BUCKET}/${KEY}"
+
+          echo "S3_BUCKET=$BUCKET" >> "$GITHUB_ENV"
+          echo "S3_KEY=$KEY" >> "$GITHUB_ENV"
+
+      - name: Create Elastic Beanstalk application version
+        run: |
+          aws elasticbeanstalk create-application-version \
+            --application-name "$EB_APPLICATION" \
+            --version-label "${GITHUB_SHA}" \
+            --source-bundle S3Bucket="$S3_BUCKET",S3Key="$S3_KEY" \
+            --process
+
+      - name: Deploy application
+        run: |
+          aws elasticbeanstalk update-environment \
+            --environment-name "$EB_ENVIRONMENT" \
+            --version-label "${GITHUB_SHA}"
+
+          aws elasticbeanstalk wait environment-updated \
+            --environment-name "$EB_ENVIRONMENT"
