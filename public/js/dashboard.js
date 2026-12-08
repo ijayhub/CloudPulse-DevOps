@@ -46,3 +46,4 @@ updateDashboard();
 
 // Refresh metrics every 5 seconds.
 setInterval(updateDashboard, 5000);
+ 

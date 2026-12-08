@@ -1,6 +1,14 @@
-node_modules/
+# Terraform
+**/.terraform/*
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl.backup
+*~
+
+# Environment variables
 .env
 .env.*
-npm-debug.log*
-coverage/
-dist/
+
+# Node.js
+node_modules/
+
