@@ -1,1 +1,106 @@
 
+
+name: CloudPulse Deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_deployment:
+        description: "Confirm deployment to Elastic Beanstalk"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: cloudpulse-production-deployment
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  EB_APPLICATION: cloudpulse
+  EB_ENVIRONMENT: cloudpulse-env
+
+jobs:
+  deploy:
+    name: Deploy to AWS Elastic Beanstalk
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    if: inputs.confirm_deployment == true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Package application
+        run: |
+          zip -r cloudpulse.zip . \
+            -x ".git/*" \
+               ".github/*" \
+               "terraform/*" \
+               "node_modules/*" \
+               ".env" \
+               ".env.*" \
+               "cloudpulse.zip"
+
+      - name: Create deployment artifact
+        id: artifact
+        run: |
+          echo "version=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
+          echo "key=cloudpulse/${GITHUB_SHA}.zip" >> "$GITHUB_OUTPUT"
+
+      - name: Upload application to Elastic Beanstalk storage
+        id: upload
+        run: |
+          BUCKET=$(aws elasticbeanstalk create-storage-location \
+            --query S3Bucket \
+            --output text)
+
+          aws s3 cp cloudpulse.zip \
+            "s3://${BUCKET}/${{ steps.artifact.outputs.key }}"
+
+          echo "bucket=${BUCKET}" >> "$GITHUB_OUTPUT"
+
+      - name: Register application version
+        run: |
+          aws elasticbeanstalk create-application-version \
+            --application-name "$EB_APPLICATION" \
+            --version-label "${{ steps.artifact.outputs.version }}" \
+            --source-bundle \
+              S3Bucket="${{ steps.upload.outputs.bucket }}",S3Key="${{ steps.artifact.outputs.key }}" \
+            --process
+
+      - name: Deploy to Elastic Beanstalk
+        run: |
+          aws elasticbeanstalk update-environment \
+            --environment-name "$EB_ENVIRONMENT" \
+            --version-label "${{ steps.artifact.outputs.version }}"
+
+      - name: Wait for deployment
+        run: |
+          aws elasticbeanstalk wait environment-updated \
+            --environment-name "$EB_ENVIRONMENT"
+
+      - name: Deployment summary
+        run: |
+          URL=$(aws elasticbeanstalk describe-environments \
+            --environment-names "$EB_ENVIRONMENT" \
+            --query 'Environments[0].EndpointURL' \
+            --output text)
+
+          echo "## CloudPulse deployment successful" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Application: $EB_APPLICATION" >> "$GITHUB_STEP_SUMMARY"
+          echo "Environment: $EB_ENVIRONMENT" >> "$GITHUB_STEP_SUMMARY"
+          echo "Version: ${{ steps.artifact.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
+          echo "URL: http://${URL}" >> "$GITHUB_STEP_SUMMARY"
