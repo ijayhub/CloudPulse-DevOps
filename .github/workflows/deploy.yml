@@ -1,15 +1,12 @@
 
-
-name: CloudPulse Deployment
+name: CloudPulse Automatic Deployment
 
 on:
+  push:
+    branches:
+      - main
+
   workflow_dispatch:
-    inputs:
-      confirm_deployment:
-        description: "Confirm deployment to Elastic Beanstalk"
-        required: true
-        type: boolean
-        default: false
 
 permissions:
   id-token: write
@@ -29,8 +26,6 @@ jobs:
     name: Deploy to AWS Elastic Beanstalk
     runs-on: ubuntu-latest
     timeout-minutes: 20
-
-    if: inputs.confirm_deployment == true
 
     steps:
       - name: Checkout repository
@@ -53,13 +48,13 @@ jobs:
                ".env.*" \
                "cloudpulse.zip"
 
-      - name: Create deployment artifact
+      - name: Set deployment version
         id: artifact
         run: |
           echo "version=${GITHUB_SHA::12}" >> "$GITHUB_OUTPUT"
           echo "key=cloudpulse/${GITHUB_SHA}.zip" >> "$GITHUB_OUTPUT"
 
-      - name: Upload application to Elastic Beanstalk storage
+      - name: Upload application
         id: upload
         run: |
           BUCKET=$(aws elasticbeanstalk create-storage-location \
@@ -99,8 +94,6 @@ jobs:
             --output text)
 
           echo "## CloudPulse deployment successful" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Application: $EB_APPLICATION" >> "$GITHUB_STEP_SUMMARY"
           echo "Environment: $EB_ENVIRONMENT" >> "$GITHUB_STEP_SUMMARY"
-          echo "Version: ${{ steps.artifact.outputs.version }}" >> "$GITHUB_STEP_SUMMARY"
           echo "URL: http://${URL}" >> "$GITHUB_STEP_SUMMARY"
